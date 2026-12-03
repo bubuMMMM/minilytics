@@ -209,7 +209,7 @@ describe('team members, roles and sessions', () => {
     expect(await (await viewer('/api/auth/me')).json()).toMatchObject({ loggedIn: true, role: 'viewer', email: 'lea@example.com', sites: [site.id] });
     const sites: any[] = await (await viewer('/api/sites')).json();
     expect(sites.map((s) => s.id)).toEqual([site.id]);
-    expect(sites[0].api_key).toBe('');
+    expect(sites[0]).not.toHaveProperty('api_key');
     expect((await viewer(`/api/sites/${site.id}/overview?period=7d`)).status).toBe(200);
     expect((await viewer(`/api/sites/${other.id}/overview?period=7d`)).status).toBe(404);
     expect((await viewer(`/api/sites/${site.id}/segments`, { method: 'POST', json: { name: 'x', filters: {} } })).status).toBe(403);

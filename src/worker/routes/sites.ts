@@ -5,7 +5,7 @@ import { forgetSite, getSite, type AppEnv, type Principal, type Site } from '../
 import { deleteSiteStatements } from '../site-data.js';
 import { randomId } from '../lib/crypto.js';
 import { rematchPayments, toSiteCurrency } from '../payments.js';
-import { realtime, sparklines, toCsv } from '../insights.js';
+import { forgetSiteListStats, realtime, siteListStats, toCsv } from '../insights.js';
 import { videoDetail, videoReport } from '../videos.js';
 import { BLOCK_ID_RE, blockDetail, blocksCsv, blocksReport, parseKind } from '../blocks.js';
 import { socialReport, syncState, syncX, X_AUTO_SYNC_MS, X_SYNC_MIN_MS } from '../social.js';
@@ -52,26 +52,31 @@ const publicSite = (s: Site, p?: Principal) => {
   return { ...rest, api_key: p?.role === 'viewer' ? '' : s.api_key, dodo_webhook_secret: s.dodo_webhook_secret ? '••••••••' : null };
 };
 
+// The list feeds site pickers and « Mes sites »: it never carries secrets (API key, webhook secret, integrations).
+// Settings reads them from GET /api/sites/:id.
+const listedSite = (s: Site) => {
+  const { integrations: _i, api_key: _k, dodo_webhook_secret: _d, ...rest } = s;
+  return rest;
+};
+
 app.get('/api/sites', async (c) => {
-  const now = Date.now();
-  const [sites, stats] = await c.env.DB.batch([
-    c.env.DB.prepare('SELECT * FROM sites ORDER BY created_at'),
-    c.env.DB.prepare(
-      `SELECT site_id, COUNT(DISTINCT visitor_id) AS visitors,
-              COUNT(DISTINCT CASE WHEN last_seen_at > ? THEN visitor_id END) AS online
-       FROM sessions WHERE started_at > ? GROUP BY site_id`,
-    ).bind(now - 5 * 60_000, now - 86_400_000),
+  // Sites stay fresh (a new site shows up at once); the heavy figures come from a 30 s cache.
+  const [{ results }, stats] = await Promise.all([
+    c.env.DB.prepare('SELECT * FROM sites ORDER BY created_at').all<Site>(),
+    siteListStats(c.env.DB),
   ]);
-  const by = new Map((stats.results as { site_id: string; visitors: number; online: number }[]).map((r) => [r.site_id, r]));
-  const spark = await sparklines(c.env.DB, now);
   const p = c.get('principal');
   return c.json(
-    (sites.results as unknown as Site[]).filter((s) => canAccess(p, s.id)).map((s) => ({
-      ...publicSite(s, p),
-      visitors24h: by.get(s.id)?.visitors ?? 0,
-      online: by.get(s.id)?.online ?? 0,
-      spark: spark.get(s.id) ?? new Array(14).fill(0),
-    })),
+    (results as Site[]).filter((s) => canAccess(p, s.id)).map((s) => {
+      const st = stats.get(s.id);
+      return {
+        ...listedSite(s),
+        visitors24h: st?.visitors24h ?? 0,
+        online: st?.online ?? 0,
+        spark: st?.spark ?? new Array(14).fill(0),
+        last_seen_at: st?.lastSeenAt ?? null,
+      };
+    }),
   );
 });
 
@@ -141,6 +146,7 @@ app.delete('/api/sites/:id', async (c) => {
   const id = c.get('site').id;
   await c.env.DB.batch(deleteSiteStatements(c.env.DB, id));
   forgetSite(id);
+  forgetSiteListStats(c.env.DB);
   return c.json({ ok: true });
 });
 

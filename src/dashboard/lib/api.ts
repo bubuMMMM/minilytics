@@ -28,13 +28,16 @@ export interface Site {
   domain: string;
   timezone: string;
   currency: string;
-  api_key: string;
-  dodo_webhook_secret: string | null;
+  /** Only in GET /api/sites/:id (Settings); the /api/sites list never carries secrets. */
+  api_key?: string;
+  dodo_webhook_secret?: string | null;
   created_at: number;
   is_public?: number;
   visitors24h?: number;
   online?: number;
   spark?: number[];
+  /** Last visit seen on this site; null when the tracking script never sent anything (list only). */
+  last_seen_at?: number | null;
 }
 
 export interface Kpis {

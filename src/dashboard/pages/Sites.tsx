@@ -3,6 +3,9 @@ import { WaitlistCard } from '../components/WaitlistCard';
 import { useEffect, useRef, useState } from 'react';
 import { navigate } from '../App';
 import { Favicon } from '../components/Icons';
+import { Link } from '../components/Link';
+import { SitesOverview, scriptMissing } from '../components/SitesOverview';
+import { Badge } from '../components/ui';
 import { Modal } from '../components/Modal';
 import { Sparkline, Trend } from '../components/Sparkline';
 import { UiIcon } from '../components/UiIcon';
@@ -18,6 +21,8 @@ export function Sites() {
   const [search, setSearch] = useState('');
   const me = useMe();
   const isOwner = me?.role === 'owner';
+  // Owners and admins can open Settings › Installation; read-only members cannot.
+  const canInstall = !!me && me.role !== 'viewer';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -29,14 +34,6 @@ export function Sites() {
   }, [attempt]);
 
   const visibleSites = sites?.filter((site) => (site.name + ' ' + site.domain).toLowerCase().includes(search.trim().toLowerCase()));
-  const online = sites?.reduce((n, s) => n + (s.online ?? 0), 0) ?? 0;
-
-
-  const totals = [
-    { label: 'Sites', value: sites ? fmtNumber(sites.length) : null },
-    { label: 'Visiteurs · 24 h', value: sites ? fmtNumber(sites.reduce((n, s) => n + (s.visitors24h ?? 0), 0)) : null },
-    { label: 'En ligne', value: sites ? fmtNumber(online) : null, live: true },
-  ];
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -55,14 +52,7 @@ export function Sites() {
           </div>
         </div>
 
-        <dl className="mt-6 grid grid-cols-3 overflow-hidden rounded-xl border border-line bg-surface shadow-xs">
-          {totals.map((t, i) => (
-            <div key={t.label} className={`min-w-0 px-4 py-3.5 sm:px-5 ${i ? 'border-l border-line' : ''}`}>
-              <dt className="flex items-center gap-1.5 truncate text-[12px] text-ink-3">{t.live && <span className={`h-1.5 w-1.5 rounded-full ${online ? 'bg-success' : 'bg-line-strong'}`} aria-hidden />}{t.label}</dt>
-              <dd className="tnum mt-1 text-xl font-semibold tracking-tight sm:text-2xl">{t.value ?? <span className="ml-skeleton inline-block h-5 w-10 align-middle" />}</dd>
-            </div>
-          ))}
-        </dl>
+        {!loadError && <SitesOverview sites={sites} />}
 
         {loadError && <div className="mt-5 rounded-xl border border-line bg-surface p-5" role="alert"><p className="text-sm text-danger">{loadError}</p><button className="btn mt-4" onClick={() => setAttempt(n => n + 1)}>Réessayer</button></div>}
         {!sites && !loadError && <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Chargement des sites">{[0,1,2].map((i)=><div key={i} className="h-[184px] rounded-xl border border-line bg-surface p-5"><div className="ml-skeleton h-4 w-32" /><div className="ml-skeleton mt-2 h-3 w-24" /><div className="ml-skeleton mt-8 h-12 w-full" /></div>)}</div>}
@@ -72,22 +62,36 @@ export function Sites() {
             const sp = site.spark ?? [];
             const last7 = sp.slice(-7).reduce((x, y) => x + y, 0);
             const prev7 = sp.slice(-14, -7).reduce((x, y) => x + y, 0);
+            const missing = scriptMissing(site);
             return (
-              <a key={site.id} href={'/site/' + site.id} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate('/site/' + site.id); }}
-                className="group flex flex-col rounded-xl border border-line bg-surface p-5 shadow-xs transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              <article key={site.id}
+                className="group relative flex flex-col rounded-xl border border-line bg-surface p-5 shadow-xs transition-[border-color,box-shadow] hover:border-line-strong hover:shadow-card">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 items-center gap-3">
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-canvas"><Favicon domain={site.domain} size={18} /></span>
-                    <div className="min-w-0"><p className="truncate text-[15px] font-semibold tracking-tight">{site.name}</p><p className="truncate font-mono text-[12px] text-ink-3" translate="no">{site.domain}</p></div>
+                    <div className="min-w-0">
+                      {/* Stretched link: the whole card opens the dashboard; the install link below sits above it. */}
+                      <Link href={'/site/' + site.id} className="block truncate text-[15px] font-semibold tracking-tight after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent">{site.name}</Link>
+                      <p className="truncate font-mono text-[12px] text-ink-3" translate="no">{site.domain}</p>
+                    </div>
                   </div>
-                  <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3"><i className={'inline-block h-1.5 w-1.5 rounded-full ' + (site.online ? 'bg-success' : 'bg-line-strong')} />{site.online ?? 0}</span>
+                  {missing
+                    ? <Badge tone="warning" dot>Script non détecté</Badge>
+                    : <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-ink-3" aria-label={`${site.online ?? 0} en ligne`}><i className={'inline-block h-1.5 w-1.5 rounded-full ' + (site.online ? 'bg-success' : 'bg-line-strong')} aria-hidden />{site.online ?? 0}</span>}
                 </div>
-                <div className="mt-5 h-12 text-accent" title="Visiteurs par jour, 14 derniers jours">{sp.length > 1 ? <Sparkline data={sp} height={48} className="text-accent" /> : <div className="mt-11 h-px bg-line" />}</div>
-                <div className="mt-4 flex items-end justify-between gap-3 border-t border-line pt-3 text-[12px] text-ink-3">
-                  <div><span className="tnum text-[15px] font-semibold text-ink">{fmtNumber(last7)}</span> <span>visiteurs · 7 j</span> <Trend cur={last7} prev={prev7} /></div>
-                  <div className="text-right"><span className="tnum font-medium text-ink-2">{fmtNumber(site.visitors24h ?? 0)}</span> · 24 h</div>
-                </div>
-              </a>
+                {missing ? (
+                  <div className="mt-5 flex flex-1 flex-col justify-between gap-4 border-t border-line pt-4">
+                    <p className="text-[13px] leading-relaxed text-ink-3">Aucune visite reçue pour l’instant. {canInstall ? <>Installez le script sur <span className="font-mono text-ink-2" translate="no">{site.domain}</span> : les statistiques arrivent en quelques secondes.</> : 'Le propriétaire doit encore installer le script de suivi.'}</p>
+                    {canInstall && <Link href={`/site/${site.id}/settings/installation`} className="btn-dark relative z-10 self-start">Installer le script <UiIcon name="arrow-right" size={15} /></Link>}
+                  </div>
+                ) : (<>
+                  <div className="mt-5 h-12 text-accent" title="Visiteurs par jour, 14 derniers jours">{sp.length > 1 ? <Sparkline data={sp} height={48} className="text-accent" /> : <div className="mt-11 h-px bg-line" />}</div>
+                  <div className="mt-4 flex items-end justify-between gap-3 border-t border-line pt-3 text-[12px] text-ink-3">
+                    <div><span className="tnum text-[15px] font-semibold text-ink">{fmtNumber(last7)}</span> <span>visiteurs · 7 j</span> <Trend cur={last7} prev={prev7} /></div>
+                    <div className="text-right"><span className="tnum font-medium text-ink-2">{fmtNumber(site.visitors24h ?? 0)}</span> · 24 h</div>
+                  </div>
+                </>)}
+              </article>
             );
           })}
 

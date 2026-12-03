@@ -50,6 +50,62 @@ export async function sparklines(db: D1Database, now: number, days = 14): Promis
   return out;
 }
 
+export interface SiteListStats {
+  visitors24h: number;
+  online: number;
+  spark: number[];
+  /** Last time any visitor was seen; null when the tracking script never sent anything. */
+  lastSeenAt: number | null;
+}
+
+/** How long the « Mes sites » figures may be reused (per warm instance). */
+export const SITE_LIST_TTL = 30_000;
+const listCache = new WeakMap<object, { at: number; data: Map<string, SiteListStats> }>();
+
+/**
+ * Figures for every site card on « Mes sites » (24 h visitors, online now, 14-day sparkline, last visit), cached
+ * for SITE_LIST_TTL per database so reloading the page or switching sites does not rescan 14 days of sessions.
+ */
+export async function siteListStats(db: D1Database, now = Date.now(), ttl = SITE_LIST_TTL): Promise<Map<string, SiteListStats>> {
+  const hit = listCache.get(db);
+  if (hit && now - hit.at < ttl && now >= hit.at) return hit.data;
+  const [[stats, seen], spark] = await Promise.all([
+    db.batch([
+      db
+        .prepare(
+          `SELECT site_id, COUNT(DISTINCT visitor_id) AS visitors,
+                  COUNT(DISTINCT CASE WHEN last_seen_at > ? THEN visitor_id END) AS online
+           FROM sessions WHERE started_at > ? GROUP BY site_id`,
+        )
+        .bind(now - 5 * MIN, now - DAY),
+      // One index lookup per site (sessions_site_last_seen), not a scan of every session.
+      db.prepare('SELECT s.id AS site_id, (SELECT MAX(x.last_seen_at) FROM sessions x WHERE x.site_id = s.id) AS last_seen_at FROM sites s'),
+    ]),
+    sparklines(db, now),
+  ]);
+  const data = new Map<string, SiteListStats>();
+  const get = (id: string) => {
+    let s = data.get(id);
+    if (!s) data.set(id, (s = { visitors24h: 0, online: 0, spark: spark.get(id) ?? new Array(14).fill(0), lastSeenAt: null }));
+    return s;
+  };
+  for (const r of seen.results as { site_id: string; last_seen_at: number | string | null }[]) {
+    get(r.site_id).lastSeenAt = r.last_seen_at == null ? null : Number(r.last_seen_at);
+  }
+  for (const r of stats.results as { site_id: string; visitors: number | string; online: number | string }[]) {
+    const s = get(r.site_id);
+    s.visitors24h = Number(r.visitors);
+    s.online = Number(r.online);
+  }
+  listCache.set(db, { at: now, data });
+  return data;
+}
+
+/** Drop the cached « Mes sites » figures (after a site is added or deleted). */
+export function forgetSiteListStats(db: D1Database) {
+  listCache.delete(db);
+}
+
 /** What is happening right now: online visitors, per-minute activity, active pages and the latest events. */
 export async function realtime(db: D1Database, site: Site, now = Date.now()) {
   const since = now - 30 * MIN;
